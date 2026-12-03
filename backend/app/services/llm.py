@@ -1,26 +1,62 @@
 import json
+import re
 from typing import AsyncGenerator
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.document import Chunk, Document
-from app.services.embedder import get_embedded
+from app.services.embedder import get_embedding
 
-async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 3) -> list[dict]:
-    question_vector = await get_embedded(question)
+async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6) -> list[dict]:
+    found_years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", question)]
 
-    # Ищем самые близкие фрагменты по косинусному расстоянию и джойним имя файла
-    stmt = (
+    # Если в вопросе указаны конкретные годы — ищем строго по разметке периодов в шапке чанка
+    if found_years:
+        target_years = (
+            [str(y) for y in range(min(found_years), max(found_years) + 1)]
+            if len(found_years) >= 2
+            else [str(found_years[0])]
+        )
+        rows = []
+        seen_ids = set()
+        for year in target_years:
+            stmt = (
+                select(Chunk, Document.filename)
+                .join(Document, Chunk.document_id == Document.id)
+                .where(
+                    Document.status == "ready",
+                    # Ищем год именно в первой строке (шапке), а не по всему тексту!
+                    Chunk.content.ilike(f"[ОПЫТ РАБОТЫ%Год%{year}%"),
+                    )
+            )
+            for chunk, filename in (await db.execute(stmt)).all():
+                if chunk.id not in seen_ids:
+                    rows.append((chunk, filename))
+                    seen_ids.add(chunk.id)
+
+        if rows:
+            return [
+                {
+                    "chunk_id": chunk.id,
+                    "document_id": chunk.document_id,
+                    "filename": filename,
+                    "page_number": chunk.page_number,
+                    "content": chunk.content,
+                }
+                for chunk, filename in rows
+            ]
+
+    # Для всех остальных вопросов (без конкретных лет) используем стандартный векторный поиск
+    question_vector = await get_embedding(question, is_query=True)
+    vector_stmt = (
         select(Chunk, Document.filename)
         .join(Document, Chunk.document_id == Document.id)
         .where(Document.status == "ready")
         .order_by(Chunk.embedding.cosine_distance(question_vector))
         .limit(top_k)
     )
-
-    result = await db.execute(stmt)
-    rows = result.all()
+    rows = (await db.execute(vector_stmt)).all()
 
     return [
         {
@@ -34,12 +70,9 @@ async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 3)
     ]
 
 async def stream_rag_answer(
-    db: AsyncSession, question: str, top_k: int = 3
+        db: AsyncSession, question: str, top_k: int = 6
 ) -> AsyncGenerator[str, None]:
-    # 1. Находим релевантные куски текста в БД
     sources = await search_similar_chunks(db, question, top_k)
-
-    # 2. Первым SSE-событием сразу отдаём фронтенду источники для отображения цитат
     yield f"data: {json.dumps({'type': 'sources', 'sources': sources}, ensure_ascii=False)}\n\n"
 
     if not sources:
@@ -47,33 +80,38 @@ async def stream_rag_answer(
         yield f"data: {json.dumps({'type': 'done'})}\n\n"
         return
 
-    # 3. Собираем контекст и системный промпт (защита от галлюцинаций)
     context_text = "\n\n---\n\n".join(
         [f"Источник: {s['filename']} (стр. {s['page_number']})\nТекст: {s['content']}" for s in sources]
     )
 
     system_prompt = (
-        "Ты — полезный AI-ассистент по базе знаний. Отвечай на вопрос пользователя СТРОГО на основе "
-        "предоставленного ниже контекста. Если ответа в контексте нет, честно скажи, что в документах "
-        "этой информации нет — не выдумывай факты. Отвечай на русском языке, структурированно и по делу."
+        "Ты — точный аналитик документов. Отвечай на вопрос СТРОГО по предоставленным фрагментам текста.\n"
+        "ПРАВИЛА РАБОТЫ С ДАТАМИ И РЕЗЮМЕ:\n"
+        "1. В резюме период работы (месяц и год) относится ТОЛЬКО к той компании и должности, "
+        "которые идут непосредственно рядом с этим периодом.\n"
+        "2. Никогда не переноси даты с одного места работы на другое.\n"
+        "3. Если в фрагменте указан только период без названия компании (или наоборот), прямо напиши об этом.\n"
+        "4. Если точного ответа нет в тексте — напиши «В документах нет этой информации». Не додумывай."
     )
 
     user_prompt = f"Контекст из документов:\n{context_text}\n\nВопрос пользователя: {question}"
 
-    # 4. Запрашиваем стриминг у Ollama и пересылаем каждый токен клиенту
     async with httpx.AsyncClient(timeout=120.0) as client:
         async with client.stream(
-            "POST",
-            f"{settings.OLLAMA_BASE_URL}/api/chat",
-            json={
-                "model": settings.OLLAMA_MODEL,
-                "messages": [
-                    {"role": "system", "cotent": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                "stream": True,
-                "options": {"temperature": 0.2} # Низкая температура снижает фантазии модели
-            }
+                "POST",
+                f"{settings.OLLAMA_BASE_URL}/api/chat",
+                json={
+                    "model": settings.OLLAMA_MODEL,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "stream": True,
+                    "options": {
+                        "temperature": 0.2,
+                        "num_ctx": 4096,
+                    },
+                },
         ) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():
@@ -85,5 +123,5 @@ async def stream_rag_answer(
                     yield f"data: {json.dumps({'type': 'token', 'content': token}, ensure_ascii=False)}\n\n"
                 if data.get("done"):
                     break
-                    
+
     yield f"data: {json.dumps({'type': 'done'})}\n\n"
