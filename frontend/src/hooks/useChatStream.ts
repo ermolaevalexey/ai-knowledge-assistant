@@ -8,7 +8,7 @@ export const useChatStream = () => {
   const [isLoading, setIsLoading] = useState(false);
 
   const sendMessage = useCallback(
-    async (question: string) => {
+    async (question: string, documentId: number | null = null) => {
       if (!question.trim() || isLoading) {
         return;
       }
@@ -35,7 +35,7 @@ export const useChatStream = () => {
         const response = await fetch(`${API_URL}/chat/stream`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({question, top_k: 6}),
+          body: JSON.stringify({question, top_k: 6, document_id: documentId}),
         });
 
         if (!response.body) throw new Error('ReadableStream not supported');

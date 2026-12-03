@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.models.document import Document
 from app.services.parser import process_pdf_background
+from app.schemas.document import DocumentOut
 
 router = APIRouter(prefix="/api/documents", tags=["Documents"])
 
@@ -27,7 +28,7 @@ async def upload_document(
 
     return {"id": new_doc.id, "filename": new_doc.filename, "status": new_doc.status}
 
-@router.get("/")
+@router.get("/", response_model=list[DocumentOut])
 async def list_documents(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Document).order_by(Document.created_at.desc()))
     docs = result.scalars().all()

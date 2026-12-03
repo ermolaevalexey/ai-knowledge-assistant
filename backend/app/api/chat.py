@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends
+from app.models.document import Document
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
@@ -17,3 +18,14 @@ async def chat_stream(request: ChatRequest, db: AsyncSession = Depends(get_db)):
             "Connection": "keep-alive"
         }
     )
+
+@router.delete("/{document_id}")
+async def delete_document(document_id: int, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    doc = result.scalar_one_or_one()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+
+    await db.delete(doc)
+    await db.commit()
+    return {"status": "deleted", "id": document_id}

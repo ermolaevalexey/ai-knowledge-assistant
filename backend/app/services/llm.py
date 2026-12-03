@@ -8,8 +8,13 @@ from app.core.config import settings
 from app.models.document import Chunk, Document
 from app.services.embedder import get_embedding
 
-async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6) -> list[dict]:
+async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6, document_id: int | None = None) -> list[dict]:
     found_years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", question)]
+
+    # Базовое условие фильтрации (все готовые документы или один выбранный)
+    base_filters = [Document.status == "ready"]
+    if document_id is not None:
+        base_filters.append(Document.id == document_id)
 
     # Если в вопросе указаны конкретные годы — ищем строго по разметке периодов в шапке чанка
     if found_years:
@@ -25,10 +30,10 @@ async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6)
                 select(Chunk, Document.filename)
                 .join(Document, Chunk.document_id == Document.id)
                 .where(
-                    Document.status == "ready",
+                    *base_filters,
                     # Ищем год именно в первой строке (шапке), а не по всему тексту!
                     Chunk.content.ilike(f"[ОПЫТ РАБОТЫ%Год%{year}%"),
-                    )
+                )
             )
             for chunk, filename in (await db.execute(stmt)).all():
                 if chunk.id not in seen_ids:
@@ -59,13 +64,13 @@ async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6)
     rows = (await db.execute(vector_stmt)).all()
 
     return [
-        {
-            "chunk_id": chunk.id,
-            "document_id": chunk.document_id,
-            "filename": filename,
-            "page_number": chunk.page_number,
-            "content": chunk.content,
-        }
+        SourceChunkOut(
+            chunk_id=chunk.id,
+            document_id=chunk.document_id,
+            filename=filename,
+            page_number=chunk.page_number,
+            content=chunk.content,
+        )
         for chunk, filename in rows
     ]
 
@@ -73,7 +78,8 @@ async def stream_rag_answer(
         db: AsyncSession, question: str, top_k: int = 6
 ) -> AsyncGenerator[str, None]:
     sources = await search_similar_chunks(db, question, top_k)
-    yield f"data: {json.dumps({'type': 'sources', 'sources': sources}, ensure_ascii=False)}\n\n"
+    serialized_sources = [s.model_dump(by_alias=True) for s in sources]
+    yield f"data: {json.dumps({'type': 'sources', 'sources': serialized_sources}, ensure_ascii=False)}\n\n"
 
     if not sources:
         yield f"data: {json.dumps({'type': 'token', 'content': 'В базе знаний пока нет загруженных документов.'}, ensure_ascii=False)}\n\n"
