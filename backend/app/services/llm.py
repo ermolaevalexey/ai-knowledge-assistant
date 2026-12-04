@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.document import Chunk, Document
 from app.services.embedder import get_embedding
+from app.schemas.chat import SourceChunkOut
 
 async def search_similar_chunks(db: AsyncSession, question: str, top_k: int = 6, document_id: int | None = None) -> list[dict]:
     found_years = [int(y) for y in re.findall(r"\b(?:19|20)\d{2}\b", question)]
@@ -87,7 +88,7 @@ async def stream_rag_answer(
         return
 
     context_text = "\n\n---\n\n".join(
-        [f"Источник: {s['filename']} (стр. {s['page_number']})\nТекст: {s['content']}" for s in sources]
+        [f"Источник: {s.filename} (стр. {s.page_number})\nТекст: {s.content}" for s in sources]
     )
 
     system_prompt = (

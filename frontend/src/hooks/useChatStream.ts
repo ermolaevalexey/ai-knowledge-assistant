@@ -1,17 +1,16 @@
-import {useCallback, useState} from 'react';
+import {useState, useCallback} from 'react';
 import type {ChatMessage, SourceChunk} from '../types';
+import {API_URL} from '../api/documents';
 
-const API_URL = 'http://localhost:8000/api';
-
-export const useChatStream = () => {
+export function useChatStream() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
+  const clearMessages = useCallback(() => setMessages([]), []);
+
   const sendMessage = useCallback(
     async (question: string, documentId: number | null = null) => {
-      if (!question.trim() || isLoading) {
-        return;
-      }
+      if (!question.trim() || isLoading) return;
 
       const userMsg: ChatMessage = {
         id: crypto.randomUUID(),
@@ -35,7 +34,7 @@ export const useChatStream = () => {
         const response = await fetch(`${API_URL}/chat/stream`, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({question, top_k: 6, document_id: documentId}),
+          body: JSON.stringify({question, topK: 6, documentId}),
         });
 
         if (!response.body) throw new Error('ReadableStream not supported');
@@ -75,16 +74,14 @@ export const useChatStream = () => {
             }
           }
         }
-      } catch (error) {
+      } catch {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
-              ? {...m, content: 'Ошибка при получении ответа от сервера.', isStreaming: false}
+              ? {...m, content: 'Не удалось получить ответ от сервера.', isStreaming: false}
               : m,
           ),
         );
-
-        console.error(error);
       } finally {
         setIsLoading(false);
       }
@@ -92,5 +89,5 @@ export const useChatStream = () => {
     [isLoading],
   );
 
-  return {messages, sendMessage, isLoading};
-};
+  return {messages, sendMessage, clearMessages, isLoading};
+}

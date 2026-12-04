@@ -55,3 +55,14 @@ async def document_status_events():
             "X-Accel-Buffering": "no" # Важно для будущего Nginx на продакшене, чтобы не буферизовал стрим
         }
     )
+
+@router.delete("/{document_id}")
+async def delete_document(document_id: int, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Document).where(Document.id == document_id))
+    doc = result.scalar_one_or_none()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Документ не найден")
+
+    await db.delete(doc)
+    await db.commit()
+    return {"status": "deleted", "id": document_id}
