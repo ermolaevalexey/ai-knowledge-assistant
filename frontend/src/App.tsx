@@ -19,17 +19,24 @@ export default function App() {
     if (res.ok) return res.json();
   };
 
+  // 1. Один раз получаем начальный список документов
   useEffect(() => {
     fetchDocuments().then((docs) => setDocuments(docs));
   }, []);
 
-  // Поллинг статуса, пока есть документы в обработке
-  // useEffect(() => {
-  // const hasProcessing = documents.some((d) => d.status === 'processing');
-  // if (!hasProcessing) return;
-  // const timer = setInterval(fetchDocuments, 2000);
-  // return () => clearInterval(timer);
-  // }, [documents]);
+  // 2. Подписываемся на SSE-стрим изменений статусов вместо поллинга
+  useEffect(() => {
+    const eventSource = new EventSource(`${API_URL}/documents/events`);
+
+    eventSource.onmessage = (event) => {
+      const updated: {id: number; status: DocumentItem['status']} = JSON.parse(event.data);
+      setDocuments((prev) =>
+        prev.map((doc) => (doc.id === updated.id ? {...doc, status: updated.status} : doc)),
+      );
+    };
+
+    return () => eventSource.close();
+  }, []);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -41,7 +48,7 @@ export default function App() {
 
     try {
       await fetch(`${API_URL}/documents/upload`, {method: 'POST', body: formData});
-      await fetchDocuments();
+      await fetchDocuments().then((docs) => setDocuments(docs));
     } finally {
       setIsUploading(false);
       e.target.value = '';

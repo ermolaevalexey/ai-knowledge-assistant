@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.core.database import async_session_maker
 from app.models.document import Chunk, Document
 from app.services.embedder import get_embedding
+from app.core.events import doc_event_broker
 
 # Поиск начала периода работы в формате HH.ru (учитываем любые тире и переносы)
 PERIOD_PATTERN = re.compile(
@@ -74,6 +75,7 @@ async def process_pdf_background(document_id: int, file_bytes: bytes):
             doc = result.scalar_one()
             doc.status = "ready"
             await db.commit()
+            await doc_event_broker.publish({"id": document_id, "status": "ready"})
 
         except Exception as e:
             await db.rollback()
@@ -82,4 +84,5 @@ async def process_pdf_background(document_id: int, file_bytes: bytes):
             if doc:
                 doc.status = "error"
                 await db.commit()
+                await doc_event_broker.publish({"id": document_id, "status": "error"})
             print(f"Ошибка при обработке документа {document_id}: {e}")

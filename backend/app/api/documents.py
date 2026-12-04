@@ -1,7 +1,11 @@
+import json
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
+from app.core.events import doc_event_broker
 from app.models.document import Document
 from app.services.parser import process_pdf_background
 from app.schemas.document import DocumentOut
@@ -34,4 +38,20 @@ async def list_documents(db: AsyncSession = Depends(get_db)):
     docs = result.scalars().all()
     return [{"id": d.id, "filename": d.filename, "status": d.status, "created_at": d.created_at} for d in docs]
 
+@router.get("/events")
+async def document_status_events():
+    async def event_generator():
+        # Отправляем начальный комментарий, чтобы браузер сразу зафиксировал открытие потока
+        yield ": connected\n\n"
+        async for event in doc_event_broker.subscribe():
+            yield f"data: {json.dumps(event)}\n\n"
 
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no" # Важно для будущего Nginx на продакшене, чтобы не буферизовал стрим
+        }
+    )
