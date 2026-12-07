@@ -2,10 +2,11 @@
 
 Полнофункциональный fullstack AI-ассистент для семантического поиска и анализа PDF-документов и резюме с пословным стримингом ответов, отслеживанием статуса обработки файлов в реальном времени и верификацией цитат по страницам.
 
-![Демо 1](static/demo_1.jpg)
-![Демо 2](static/demo_2.jpg)
+![demo_1.png](static/demo_1.png) 
 
-[![Видео демо](https://youtu.be/qbQ6rfHgpSU)](https://youtu.be/qbQ6rfHgpSUm)
+![demo_2.png](static/demo_2.png)
+
+[![Видео демо](https://youtu.be/qbQ6rfHgpSUm)](https://youtu.be/qbQ6rfHgpSUm)
 
 ## Возможности продукта
 
