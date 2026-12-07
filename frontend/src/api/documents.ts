@@ -1,6 +1,6 @@
 import type {DocumentItem} from '../types';
 
-export const API_URL = 'http://localhost:8000/api';
+export const API_URL = import.meta.env.VITE_API_URL || '/api';
 
 export const getDocuments = async (): Promise<DocumentItem[]> => {
   const res = await fetch(`${API_URL}/documents/`);
